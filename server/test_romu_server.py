@@ -13,9 +13,9 @@ from pathlib import Path
 import romu_server
 
 
-def crypt(query):
+def crypt(query, key=1):
     """Copie de CXmlMessaging::Crypt (src/xmlmessaging.cpp)."""
-    key = (1, 0, 0, 0)
+    key = key.to_bytes(4, "little")
     data = f"{query}&LAVERSION=140".encode("cp1252")
     return "1" + "".join(f"{byte ^ key[i % 4]:02X}" for i, byte in enumerate(data))
 
@@ -116,6 +116,14 @@ class AccountTest(ServerCase):
         await self.ask(f"method=score_plus&LENUM={player}&LEPASS=wrong&LESCORE=42&LAPARTIE=1&KILLER=3")
         info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=00-11")
         self.assertEqual(info.findtext("SCORE"), "0")
+
+
+class KeyTest(unittest.TestCase):
+    def test_any_game_key_is_found(self):
+        for key in (1, 0, 0x12345678, 0x7F7F7F7F):
+            params = romu_server.decrypt(crypt("method=get_id&LELOGIN=Bob&LEPASS=secret", key))
+            expected = {"method": "get_id", "LELOGIN": "Bob", "LEPASS": "secret", "LAVERSION": "140"}
+            self.assertEqual(params, expected, hex(key))
 
 
 class GameListTest(ServerCase):

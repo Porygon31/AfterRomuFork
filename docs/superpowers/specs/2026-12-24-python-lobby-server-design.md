@@ -62,7 +62,8 @@ aucun accès simultané aux données. Comptes et scores sont dans une base SQLit
 ### Site (port 8080)
 
 Le jeu appelle `GET /script/romustrike/xml_layer.php?crypt=1<hexa>`. L'hexa est un
-XOR avec les octets `01 00 00 00` répétés. Une fois décodé :
+XOR avec une clé de 4 octets répétée (`01 00 00 00` dans ce dépôt). Toute requête
+commence par `method=`, donc le script retrouve la clé tout seul. Une fois décodé :
 `method=...&CLE=valeur&...&LAVERSION=140`.
 
 | Méthode | Réponse |

@@ -37,9 +37,10 @@ log = logging.getLogger("romu")
 
 
 def decrypt(crypt):
-    """Inverse de CXmlMessaging::Crypt : un '1', puis de l'hexa dont un octet sur quatre est XOR 1."""
+    """Inverse de CXmlMessaging::Crypt : un '1', puis de l'hexa XOR une cle de 4 octets."""
     data = bytes.fromhex(crypt[1:])
-    text = bytes(byte ^ (i % 4 == 0) for i, byte in enumerate(data)).decode("cp1252", "replace")
+    key = bytes(a ^ b for a, b in zip(data, b"meth"))  # toute requete commence par "method="
+    text = bytes(byte ^ key[i % 4] for i, byte in enumerate(data)).decode("cp1252", "replace")
     return dict(part.partition("=")[::2] for part in text.split("&"))
 
 
