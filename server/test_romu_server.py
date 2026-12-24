@@ -1,6 +1,9 @@
 """Joue le role du jeu face au serveur. Lancer : python -m unittest discover -s server"""
 
 import asyncio
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -288,10 +291,11 @@ class ChatTest(ServerCase):
         self.assertEqual(len(self.lobby.games), 1)
 
     async def test_silent_host_is_dropped(self):
-        with unittest.mock.patch.object(romu_server, "CHAT_TIMEOUT", 0.3):
-            await self.connect()
-            await self.host(await self.login())
-            self.assertEqual(len(self.lobby.games), 1)
+        _, bob_out = await self.connect()
+        await self.host(await self.login())
+        self.assertEqual(len(self.lobby.games), 1)
+        with unittest.mock.patch.object(romu_server, "CHAT_TIMEOUT", 0.2):
+            bob_out.write(b"<who></who>\0")  # le delai suivant part de ce message
             await self.wait_until_no_game()
 
 
@@ -311,6 +315,31 @@ class MapsFileTest(unittest.TestCase):
         maps = self.read("\n".join(f"map{i}" for i in range(150)).encode())
         self.assertEqual(len(maps), 100)
         self.assertEqual(self.read(b"m" * 41), [])
+
+
+class CommandLineTest(unittest.TestCase):
+    def run_script(self, address, maps="romu2\n"):
+        with tempfile.TemporaryDirectory() as folder:
+            script = shutil.copy(romu_server.__file__, folder)
+            if maps is not None:
+                (Path(folder) / "maps.txt").write_text(maps)
+            result = subprocess.run(
+                [sys.executable, script, address], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        error = result.stderr.decode("ascii", "replace")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Traceback", error)
+        return error
+
+    def test_address_of_another_machine(self):
+        self.assertIn("203.0.113.7", self.run_script("203.0.113.7"))
+
+    def test_addresses_that_would_expose_or_break_the_server(self):
+        for address in ("0.0.0.0", "100.64.0.5:8080", "example.com"):
+            self.assertIn(address, self.run_script(address))
+
+    def test_missing_or_empty_maps_file(self):
+        for maps in (None, "", "\n\n"):
+            self.assertIn("maps.txt", self.run_script("127.0.0.1", maps))
 
 
 if __name__ == "__main__":

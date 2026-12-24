@@ -5,17 +5,21 @@ Il remplace le site romu.soft.free.fr, qui n'existe plus. Les matchs passent
 directement entre les joueurs, pas par ce script. Voir le README.
 """
 
+import argparse
 import asyncio
 import codecs
 import functools
 import hashlib
+import ipaddress
 import itertools
 import logging
 import os
 import re
 import secrets
 import sqlite3
+import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 HTTP_PORT = 8080
 CHAT_PORT = 2001  # fixe dans le jeu (src/engine.cpp)
@@ -241,3 +245,39 @@ class Lobby:
         add(root, "msg", found[2], 200)
         for writer in self.chats:  # l'expediteur aussi : son jeu n'affiche pas ce qu'il envoie
             writer.write(ET.tostring(root) + b"\0")
+
+
+async def run(address, maps, db_path):
+    servers = await Lobby(address, maps, db_path).serve()
+    log.info("Serveur pret, %d map(s). Dans data/config.ini de chaque joueur, sous [server_xml] :", len(maps))
+    log.info("%s:%d", address, HTTP_PORT)
+    log.info("Ctrl+C pour arreter")
+    await asyncio.gather(*(server.serve_forever() for server in servers))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Serveur d'accueil pour AfterRomu")
+    parser.add_argument("adresse", type=ipaddress.IPv4Address, help="adresse VPN de ce PC, par exemple 100.64.0.5")
+    address = parser.parse_args().adresse
+    if address.is_unspecified:
+        parser.error(f"{address} exposerait le serveur partout : donne l'adresse VPN de ce PC")
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    folder = Path(__file__).resolve().parent
+    maps_file = folder / "maps.txt"
+    maps = read_maps(maps_file) if maps_file.exists() else []
+    if not maps:
+        sys.exit(f"Il faut au moins une map dans {maps_file}, une par ligne")
+    try:
+        asyncio.run(run(str(address), maps, folder / "romu.db"))
+    except KeyboardInterrupt:
+        pass
+    except OSError as error:
+        sys.exit(
+            f"Impossible d'ecouter sur {address}, ports {HTTP_PORT} et {CHAT_PORT} : {error}\n"
+            "Verifie que le VPN est lance, que c'est bien l'adresse de ce PC et que le script ne tourne pas deja."
+        )
+
+
+if __name__ == "__main__":
+    main()

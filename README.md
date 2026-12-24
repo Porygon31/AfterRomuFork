@@ -82,6 +82,54 @@ is still recommended for now:
 .\tools\build_manual.ps1 .\AfterRS.sln -DebugBuild -ErrorsOnly
 ```
 
+## Playing online with friends
+
+The original RomuStrike site is gone. `server/romu_server.py` replaces it for a
+group of friends: accounts, game list, scores and chat. It runs on Windows and
+Linux and only needs [Python](https://www.python.org/downloads/) 3.9 or newer.
+
+Matches go directly from one player to another, not through this script. A VPN
+such as [Tailscale](https://tailscale.com/) lets every PC reach the others
+without opening ports on the router. **Try a LAN game over the VPN first**: if
+that does not work, the online menu will not work either.
+
+On the PC running the server:
+
+1. Create `server/maps.txt` with the maps that every player has, one per line.
+   In PowerShell, from the game folder:
+   ```powershell
+   > (Get-ChildItem data\map\*.wad).BaseName > C:\path\to\AfterRomu\server\maps.txt
+   ```
+2. Start the server with the VPN address of that PC (`tailscale ip -4`):
+   ```powershell
+   # Windows
+   > py server\romu_server.py 100.64.0.5
+   ```
+   ```bash
+   # Linux
+   python3 server/romu_server.py 100.64.0.5
+   ```
+   Allow Python in the firewall if asked: it uses TCP ports 8080 and 2001.
+
+On every player's PC:
+
+1. In `data/config.ini`, replace the line below `[server_xml]` with the server
+   address and its port, for example `100.64.0.5:8080`.
+2. Check that `data/mp3/vito_1.mp3` exists. Without it the game tries to
+   download it and may crash. Any MP3 renamed that way works.
+3. Allow the game in the Windows firewall.
+4. Start the game and log in. The first login creates the account.
+
+Good to know:
+
+- Names: 1 to 15 letters, digits, `_`, `.` or `-`. Passwords: no accent, space,
+  `,`, `=` or `&`. Game descriptions: no accent or `&`.
+- After restarting the server, restart the game on every PC: the game never
+  reconnects to the chat by itself.
+- Accounts and scores are in `server/romu.db`. Delete it to start over.
+
+Run the tests with `python -m unittest discover -s server`.
+
 ## Formatting the code
 
 A clang-format config is available for formating.

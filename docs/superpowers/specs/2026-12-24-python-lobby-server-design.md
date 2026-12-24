@@ -37,9 +37,11 @@ préalable : les matchs passent par le même chemin.
 ## Utilisation
 
 ```
-python3 server/romu_server.py 100.64.0.5
+python3 server/romu_server.py 100.64.0.5    (Linux)
+py server\romu_server.py 100.64.0.5         (Windows)
 ```
 
+- Le script tourne sous Linux et Windows, avec Python 3.9 ou plus récent.
 - L'argument est l'adresse VPN du PC qui fait tourner le script. Il n'écoute que
   sur elle : rien n'est exposé à Internet. Une partie ne peut pas non plus être
   annoncée en `127.0.0.1`, une adresse que les autres ne pourraient pas joindre.
@@ -47,6 +49,7 @@ python3 server/romu_server.py 100.64.0.5
   (fixé dans le jeu).
 - `server/maps.txt` contient les maps que tout le monde possède, une par ligne.
   `.wad` en fin de ligne est accepté, pour pouvoir coller une liste de fichiers.
+  L'UTF-16 que PowerShell écrit par défaut est accepté aussi.
 - Chaque joueur met `100.64.0.5:8080` sous `[server_xml]` dans `data/config.ini`.
   L'adresse du chat est envoyée par le script à la connexion.
 
@@ -120,6 +123,9 @@ Le jeu copie les réponses sans vérifier leur taille. Le script coupe donc tout
 - **Maps identiques chez tous**, pour la même raison.
 - **Pas d'accents** dans le pseudo, le mot de passe ou la description d'une
   partie : le jeu les encode mal.
+- **Après un redémarrage du script, il faut relancer le jeu** : il ne se
+  reconnecte jamais au chat de lui-même, et sans chat une partie abandonnée reste
+  dans la liste.
 - Une faute de frappe dans le pseudo crée un nouveau compte.
 - Le chat fait confiance au pseudo envoyé : un ami peut se faire passer pour un
   autre.

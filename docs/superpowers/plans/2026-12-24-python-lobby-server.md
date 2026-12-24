@@ -36,22 +36,22 @@
 - `Lobby.reply(params: dict[str, str], ip: str) -> bytes`
 - `Lobby.serve(http_port=8080, chat_port=2001)`: coroutine, returns the two `asyncio` servers
 
-- [ ] Write the failing tests: account created, reconnection, wrong password, pseudo case, invalid pseudo, game listed then removed (closed, replaced), someone else's game not removable, score kept after restart, oversized fields cut, invalid requests answered with `<root/>`, no-cache header, `maps.txt` encodings
-- [ ] Run `python3 -m unittest discover -s server`: they fail because the script is missing
-- [ ] Implement, run again: all pass
-- [ ] Commit `feature: Add Python lobby server`
+- [x] Write the failing tests: account created, reconnection, wrong password, pseudo case, invalid pseudo, game listed then removed (closed, replaced), someone else's game not removable, score kept after restart, oversized fields cut, invalid requests answered with `<root/>`, no-cache header, `maps.txt` encodings
+- [x] Run `python3 -m unittest discover -s server`: they fail because the script is missing
+- [x] Implement, run again: all pass
+- [x] Commit `feature: Add Python lobby server`
 
 ### Task 2: Chat
 
 **Interfaces, consumes:** `Lobby`. **Produces:** `CHAT_TIMEOUT = 90` (module constant)
 
-- [ ] Write the failing tests: message relayed to everyone including the sender, `<` and `&` escaped, split and grouped packets, dropped player, host's game removed when his chat closes or stays silent
-- [ ] Run, watch them fail, implement, run again: all pass
-- [ ] Commit `feature: Add chat relay to the lobby server`
+- [x] Write the failing tests: message relayed to everyone including the sender, `<` and `&` escaped, split and grouped packets, dropped player, host's game removed when his chat closes or stays silent
+- [x] Run, watch them fail, implement, run again: all pass
+- [x] Commit `feature: Add chat relay to the lobby server`
 
 ### Task 3: Command line, Windows and README
 
-- [ ] Write the failing tests: address not on this machine, missing `maps.txt`. Exit code 1 and one readable line, no traceback
-- [ ] Implement `main()`, run the whole suite on Linux and with Windows Python under Wine
-- [ ] Add a README section: start on Linux and Windows, `maps.txt`, game config, limits
-- [ ] Commit `feature: Add lobby server command line and documentation`
+- [x] Write the failing tests: address not on this machine, missing `maps.txt`. Exit code 1 and one readable line, no traceback
+- [x] Implement `main()`, run the whole suite on Linux and with Windows Python under Wine
+- [x] Add a README section: start on Linux and Windows, `maps.txt`, game config, limits
+- [x] Commit `feature: Add lobby server command line and documentation`
