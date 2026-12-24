@@ -19,12 +19,15 @@ import xml.etree.ElementTree as ET
 
 HTTP_PORT = 8080
 CHAT_PORT = 2001  # fixe dans le jeu (src/engine.cpp)
+CHAT_TIMEOUT = 90  # secondes ; le jeu se manifeste toutes les 20 s
 MAX_MAPS = 100  # taille de maplist_t dans le jeu
 MAX_GAMES = 100
 MAX_MAP_NAME = 40
 MUSIC = "vito_1"  # sans musique proposee, le jeu lit une memoire non initialisee
 MODES = {"1": "CTF", "2": "TEAM", "4": "SNIPER"}
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+# pas de vrai XML : le jeu n'echappe ni < ni & dans ce que tape le joueur
+MESSAGE = re.compile(r"<pseudo>(.*?)</pseudo><msg>(.*)</msg>", re.DOTALL)
 
 log = logging.getLogger("romu")
 
@@ -65,6 +68,7 @@ class Lobby:
         self.maps = maps
         self.games = {}  # numero de l'hote -> partie : un joueur n'en heberge qu'une
         self.game_ids = itertools.count(1)
+        self.chats = {}  # connexion -> adresse IP
         self.db = sqlite3.connect(db_path)
         self.db.row_factory = sqlite3.Row
         self.db.execute(
@@ -213,4 +217,27 @@ class Lobby:
     # --- chat
 
     async def chat(self, reader, writer):
-        writer.close()
+        ip = writer.get_extra_info("peername")[0]
+        self.chats[writer] = ip
+        try:
+            while True:
+                data = await asyncio.wait_for(reader.readuntil(b"\0"), CHAT_TIMEOUT)
+                self.relay(data.decode("cp1252", "replace"))
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+            pass  # joueur parti, muet ou message sans fin
+        finally:
+            del self.chats[writer]
+            writer.close()
+            if ip not in self.chats.values():
+                for host in [host for host, game in self.games.items() if game["ip"] == ip]:
+                    self.close_game(host)
+
+    def relay(self, text):
+        found = MESSAGE.search(text)
+        if not found:
+            return  # <who> : le jeu signale seulement qu'il est la
+        root = ET.Element("racine")
+        add(root, "pseudo", found[1], 15)
+        add(root, "msg", found[2], 200)
+        for writer in self.chats:  # l'expediteur aussi : son jeu n'affiche pas ce qu'il envoie
+            writer.write(ET.tostring(root) + b"\0")

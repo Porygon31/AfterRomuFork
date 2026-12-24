@@ -3,6 +3,7 @@
 import asyncio
 import tempfile
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -210,6 +211,88 @@ class ContentTest(ServerCase):
         head, _ = await self.raw("/")
         self.assertIn("200 OK", head)
         self.assertIn("Cache-Control: no-store", head)
+
+
+class ChatTest(ServerCase):
+    async def connect(self):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.chat_port)
+        self.addCleanup(writer.close)
+        writer.write(b"<who><pseudo>Bob</pseudo><site>Liste des parties</site><score>0</score></who>\0")
+        while len(self.lobby.chats) < self.expected + 1:
+            await asyncio.sleep(0.01)
+        self.expected += 1
+        return reader, writer
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.expected = 0
+
+    async def receive(self, reader):
+        data = await asyncio.wait_for(reader.readuntil(b"\0"), 5)
+        root = ET.fromstring(data[:-1].decode("ascii"))
+        self.assertEqual(root.tag, "racine")
+        return root.findtext("pseudo"), root.findtext("msg")
+
+    async def wait_until_no_game(self):
+        async def poll():
+            while self.lobby.games:
+                await asyncio.sleep(0.01)
+        await asyncio.wait_for(poll(), 5)
+
+    async def test_message_reaches_everyone_and_the_sender(self):
+        (bob, bob_out), (eve, _) = await self.connect(), await self.connect()
+        bob_out.write("<racine><pseudo>Bob</pseudo><msg>1 < 2 & \xe9t\xe9</msg></racine>\0".encode("cp1252"))
+        for reader in (bob, eve):
+            self.assertEqual(await self.receive(reader), ("Bob", "1 < 2 & \xe9t\xe9"))
+
+    async def test_split_and_grouped_packets(self):
+        bob, bob_out = await self.connect()
+        message = b"<racine><pseudo>Bob</pseudo><msg>%d</msg></racine>\0"
+        bob_out.write((message % 1)[:20])
+        await bob_out.drain()
+        await asyncio.sleep(0.05)
+        bob_out.write((message % 1)[20:] + message % 2)
+        self.assertEqual([await self.receive(bob), await self.receive(bob)], [("Bob", "1"), ("Bob", "2")])
+
+    async def test_long_message_is_cut(self):
+        bob, bob_out = await self.connect()
+        bob_out.write(b"<racine><pseudo>" + b"B" * 500 + b"</pseudo><msg>" + b"x" * 5000 + b"</msg></racine>\0")
+        self.assertEqual(await self.receive(bob), ("B" * 15, "x" * 200))
+
+    async def test_dropped_player_does_not_block_the_others(self):
+        (bob, bob_out), (_, eve_out) = await self.connect(), await self.connect()
+        eve_out.transport.abort()
+        for i in range(3):
+            bob_out.write(b"<racine><pseudo>Bob</pseudo><msg>%d</msg></racine>\0" % i)
+            self.assertEqual(await self.receive(bob), ("Bob", str(i)))
+
+    async def test_endless_message_closes_the_connection(self):
+        bob, bob_out = await self.connect()
+        bob_out.write(b"x" * 200_000)
+        with self.assertRaises((asyncio.IncompleteReadError, ConnectionError)):
+            await self.receive(bob)
+
+    async def test_game_disappears_with_the_host(self):
+        _, bob_out = await self.connect()
+        await self.host(await self.login())
+        self.assertEqual(len(self.lobby.games), 1)
+        bob_out.close()
+        await self.wait_until_no_game()
+
+    async def test_game_stays_if_the_host_is_still_connected_elsewhere(self):
+        (_, old_out), _ = await self.connect(), await self.connect()
+        await self.host(await self.login())
+        old_out.close()
+        while len(self.lobby.chats) > 1:
+            await asyncio.sleep(0.01)
+        self.assertEqual(len(self.lobby.games), 1)
+
+    async def test_silent_host_is_dropped(self):
+        with unittest.mock.patch.object(romu_server, "CHAT_TIMEOUT", 0.3):
+            await self.connect()
+            await self.host(await self.login())
+            self.assertEqual(len(self.lobby.games), 1)
+            await self.wait_until_no_game()
 
 
 class MapsFileTest(unittest.TestCase):
