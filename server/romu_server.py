@@ -18,6 +18,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -32,6 +33,7 @@ MODES = {"1": "CTF", "2": "TEAM", "4": "SNIPER"}
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
 # pas de vrai XML : le jeu n'echappe ni < ni & dans ce que tape le joueur
 MESSAGE = re.compile(r"<pseudo>(.*?)</pseudo><msg>(.*)</msg>", re.DOTALL)
+HELP = "Commandes : kick PSEUDO | night on/off | storm on/off | scroll TEXTE | say TEXTE"
 
 log = logging.getLogger("romu")
 
@@ -74,6 +76,8 @@ class Lobby:
         self.games = {}  # numero de l'hote -> partie : un joueur n'en heberge qu'une
         self.game_ids = itertools.count(1)
         self.chats = {}  # connexion -> adresse IP
+        self.names = {}  # adresse IP -> pseudo
+        self.playing = set()  # adresses IP des joueurs en plein match
         self.db = sqlite3.connect(db_path)
         self.db.row_factory = sqlite3.Row
         self.db.execute(
@@ -132,6 +136,7 @@ class Lobby:
             elif method in ("set_server", "joinserver"):
                 root.text = "0"
         elif method == "info_joueur":
+            self.names[ip] = player["name"]
             self.player_info(root, player)
         elif method == "get_mp3":
             music = ET.SubElement(root, "MP3")
@@ -152,12 +157,15 @@ class Lobby:
                 for tag, text in game["texts"].items():
                     add(node, tag, text)
         elif method == "joinserver":
+            self.playing.add(ip)
             root.text = clean(params.get("SERVERID", "0"), 10)
         elif method == "delete_server":
             if str(self.games.get(player["id"], {}).get("id")) == params.get("CLE_SERVEUR"):
                 self.close_game(player["id"])
         elif method in ("score_plus", "quitter_server"):
             self.save_score(player, params.get("LESCORE", ""))
+            if method == "quitter_server":
+                self.playing.discard(ip)
         return root
 
     def player_info(self, root, player):
@@ -227,32 +235,83 @@ class Lobby:
         try:
             while True:
                 data = await asyncio.wait_for(reader.readuntil(b"\0"), CHAT_TIMEOUT)
-                self.relay(data.decode("cp1252", "replace"))
+                self.receive(data.decode("cp1252", "replace"), ip)
         except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
             pass  # joueur parti, muet ou message sans fin
         finally:
             del self.chats[writer]
             writer.close()
             if ip not in self.chats.values():
+                self.playing.discard(ip)
                 for host in [host for host, game in self.games.items() if game["ip"] == ip]:
                     self.close_game(host)
 
-    def relay(self, text):
+    def receive(self, text, ip):
         found = MESSAGE.search(text)
-        if not found:
-            return  # <who> : le jeu signale seulement qu'il est la
+        if found:  # l'expediteur le recoit aussi : son jeu n'affiche pas ce qu'il envoie
+            self.say(found[1], found[2])
+        elif "<id_player>" in text:  # <who> : le jeu ne donne ce numero que pendant un match
+            self.playing.add(ip)
+        else:
+            self.playing.discard(ip)
+
+    def say(self, name, text):
         root = ET.Element("racine")
-        add(root, "pseudo", found[1], 15)
-        add(root, "msg", found[2], 200)
-        for writer in self.chats:  # l'expediteur aussi : son jeu n'affiche pas ce qu'il envoie
+        add(root, "pseudo", name, 15)
+        add(root, "msg", text, 200)
+        return self.send(root, self.chats)
+
+    def send(self, root, writers):
+        for writer in writers:
             writer.write(ET.tostring(root) + b"\0")
+        return f"Envoye a {len(writers)} joueur(s)"
+
+    # --- moderation
+
+    def command(self, line):
+        """Execute une commande tapee dans la fenetre du serveur et renvoie la reponse a afficher."""
+        word, _, text = line.strip().lstrip("/").partition(" ")
+        word, text = word.lower(), text.strip()
+        root = ET.Element(word.upper())
+        if word == "say" and text:
+            return self.say("SERVEUR", text)
+        if word == "scroll" and text:
+            add(root, "LINE", text, 150)
+            return self.send(root, self.chats)
+        if word == "storm" and text.lower() in ("on", "off"):
+            root.text = "0" if text.lower() == "on" else "1"  # inverse dans le jeu
+            return self.send(root, self.chats)
+        if word == "night" and text.lower() in ("on", "off"):
+            root.text = "1" if text.lower() == "on" else "0"
+            # hors d'un match, ce message ferait planter le jeu (Engine::xmlsocket)
+            return self.send(root, [writer for writer, ip in self.chats.items() if ip in self.playing])
+        if word == "kick" and text:
+            return self.kick(text)
+        return HELP
+
+    def kick(self, name):
+        players = {writer: self.names.get(ip, "?") for writer, ip in self.chats.items()}
+        targets = [writer for writer, player in players.items() if player.lower() == name.lower()]
+        if not targets:
+            return f"Joueur inconnu : {name}. Connectes : {', '.join(players.values()) or 'personne'}"
+        if any(game["texts"]["NOM"].lower() == name.lower() for game in self.games.values()):
+            return f"{name} heberge une partie : le jeu ne permet pas de virer l'hote"
+        return self.send(ET.Element("KILL"), targets)
+
+
+def read_commands(lobby, loop):
+    """Tourne dans son propre thread : asyncio ne sait pas lire le clavier sous Windows."""
+    for line in filter(str.strip, sys.stdin):
+        loop.call_soon_threadsafe(lambda line=line: log.info("%s", lobby.command(line)))
 
 
 async def run(address, maps, db_path):
-    servers = await Lobby(address, maps, db_path).serve()
+    lobby = Lobby(address, maps, db_path)
+    servers = await lobby.serve()
     log.info("Serveur pret, %d map(s). Dans data/config.ini de chaque joueur, sous [server_xml] :", len(maps))
     log.info("%s:%d", address, HTTP_PORT)
-    log.info("Ctrl+C pour arreter")
+    log.info("Ctrl+C pour arreter. %s", HELP)
+    threading.Thread(target=read_commands, args=(lobby, asyncio.get_running_loop()), daemon=True).start()
     await asyncio.gather(*(server.serve_forever() for server in servers))
 
 

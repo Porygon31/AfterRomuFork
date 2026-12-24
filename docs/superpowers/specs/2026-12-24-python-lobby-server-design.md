@@ -16,8 +16,8 @@ scores et chat.
 - **Il ne gère pas le VPN.** On installe Tailscale à part.
 - **Il n'envoie ni maps ni musiques.** Le jeu reçoit les maps sous forme de
   `.exe` qu'il lance sans vérifier.
-- Pas de tournois (bouton caché dans le jeu), d'administrateurs, d'e-mail ni de
-  site web.
+- Pas de tournois (bouton caché dans le jeu), de comptes administrateurs,
+  d'e-mail ni de site web.
 - Aucun changement dans le code C++.
 
 À éviter à tout prix : un serveur visible depuis Internet, ou une réponse trop
@@ -92,6 +92,25 @@ renvoie le message à tout le monde, expéditeur compris, car le jeu n'affiche p
 lui-même ce qu'on envoie. Les messages `<who>`, envoyés toutes les 20 s, servent
 seulement à savoir que le joueur est là.
 
+### Modération
+
+Les commandes se tapent dans la fenêtre du serveur, pas dans le chat du jeu : le
+chat croit n'importe quel pseudo.
+
+| Commande | Message envoyé | À qui |
+|---|---|---|
+| `kick PSEUDO` | `<KILL />` | ce joueur, sauf s'il est l'hôte : le jeu ne le ferait pas sortir |
+| `night on` / `off` | `<NIGHT>1</NIGHT>` / `0` | les joueurs en match seulement |
+| `storm on` / `off` | `<STORM>0</STORM>` / `1` (inversé dans le jeu) | tous |
+| `scroll TEXTE` | `<SCROLL><LINE>…</LINE></SCROLL>`, 150 caractères au plus | tous |
+| `say TEXTE` | message de chat signé `SERVEUR` | tous |
+
+Hors d'un match, `<NIGHT>` fait lire au jeu une liste de joueurs vide et peut le
+faire planter. Un joueur est « en match » après `joinserver` ou un `<who>` qui
+contient `<id_player>`. Il ne l'est plus après `quitter_server`, un `<who>` sans
+`<id_player>` ou une déconnexion. Reste un risque de 20 s au plus si l'hôte
+disparaît d'un coup, le temps du `<who>` suivant.
+
 ### Parties abandonnées
 
 Une partie disparaît quand l'hôte la ferme, quand il en crée une autre, ou quand
@@ -141,7 +160,8 @@ base temporaire et joue le rôle du jeu :
 3. un joueur ne peut pas retirer la partie d'un autre ;
 4. score conservé après redémarrage du script ;
 5. message de chat reçu par tous, y compris avec `<` et `&` ;
-6. requêtes invalides et champs trop longs : réponse valide et coupée.
+6. requêtes invalides et champs trop longs : réponse valide et coupée ;
+7. chaque commande de modération : bon message, aux bons joueurs seulement.
 
 Le vrai jeu ne peut pas être lancé dans cet environnement. À vérifier à la main,
 dans l'ordre : le mode réseau local à travers le VPN, puis le menu en ligne.

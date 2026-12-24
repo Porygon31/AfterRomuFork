@@ -1,6 +1,7 @@
 """Joue le role du jeu face au serveur. Lancer : python -m unittest discover -s server"""
 
 import asyncio
+import io
 import shutil
 import subprocess
 import sys
@@ -37,16 +38,16 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
             server.close()
         self.lobby.db.close()
 
-    async def raw(self, path):
-        reader, writer = await asyncio.open_connection("127.0.0.1", self.http_port)
+    async def raw(self, path, ip="127.0.0.1"):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.http_port, local_addr=(ip, 0))
         writer.write(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode("ascii"))
         answer = await asyncio.wait_for(reader.read(), 5)
         writer.close()
         head, _, body = answer.partition(b"\r\n\r\n")
         return head.decode("ascii"), body
 
-    async def ask(self, query):
-        _, body = await self.raw("/script/romustrike/xml_layer.php?crypt=" + crypt(query))
+    async def ask(self, query, ip="127.0.0.1"):
+        _, body = await self.raw("/script/romustrike/xml_layer.php?crypt=" + crypt(query), ip)
         body.decode("ascii")
         return ET.fromstring(body)
 
@@ -305,6 +306,111 @@ class ChatTest(ServerCase):
         with unittest.mock.patch.object(romu_server, "CHAT_TIMEOUT", 0.2):
             bob_out.write(b"<who></who>\0")  # le delai suivant part de ce message
             await self.wait_until_no_game()
+
+
+class ModerationTest(ServerCase):
+    """Bob et Eve ont chacun leur adresse, comme sur un VPN."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.bob, self.bob_out = await self.enter("Bob", "127.0.0.2")
+        self.eve, self.eve_out = await self.enter("Eve", "127.0.0.3")
+
+    async def enter(self, name, ip):
+        player = await self.login(name)
+        await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=0", ip)
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.chat_port, local_addr=(ip, 0))
+        self.addCleanup(writer.close)
+        while ip not in self.lobby.chats.values():
+            await asyncio.sleep(0.01)
+        return reader, writer
+
+    async def play(self, method, name="Bob", ip="127.0.0.2"):
+        player = await self.login(name)
+        await self.ask(f"method={method}&LENUM={player}&LEPASS=secret&LESOFT=2&SERVERID=1&LESCORE=0", ip)
+
+    async def receive(self, reader):
+        return (await asyncio.wait_for(reader.readuntil(b"\0"), 5))[:-1].decode("ascii")
+
+    async def assert_nothing_but(self, reader, *messages):
+        """Un dernier message sert de repere : rien d'autre ne doit etre arrive avant."""
+        self.lobby.command("say fin")
+        for message in messages + ("<racine><pseudo>SERVEUR</pseudo><msg>fin</msg></racine>",):
+            self.assertEqual(await self.receive(reader), message)
+
+    async def test_say_reaches_everyone(self):
+        self.lobby.command("say Pause de 5 min\n")
+        for reader in (self.bob, self.eve):
+            self.assertEqual(
+                await self.receive(reader), "<racine><pseudo>SERVEUR</pseudo><msg>Pause de 5 min</msg></racine>")
+
+    async def test_scroll_uses_the_line_tag_and_is_cut(self):
+        self.lobby.command("scroll " + "x" * 500)
+        self.assertEqual(await self.receive(self.bob), f"<SCROLL><LINE>{'x' * 150}</LINE></SCROLL>")
+
+    async def test_storm_values_are_reversed_in_the_game(self):
+        self.lobby.command("storm ON")
+        self.lobby.command("storm off")
+        await self.assert_nothing_but(self.eve, "<STORM>0</STORM>", "<STORM>1</STORM>")
+
+    async def test_night_only_reaches_players_in_a_match(self):
+        await self.play("joinserver")
+        self.lobby.command("night on")
+        self.lobby.command("night off")
+        await self.assert_nothing_but(self.bob, "<NIGHT>1</NIGHT>", "<NIGHT>0</NIGHT>")
+        await self.assert_nothing_but(self.eve)
+
+    async def test_night_does_not_reach_a_player_who_left_the_match(self):
+        await self.play("joinserver")
+        await self.play("quitter_server")
+        self.lobby.command("night on")
+        await self.assert_nothing_but(self.bob)
+
+    async def test_status_messages_tell_who_is_in_a_match(self):
+        playing = b"<who><pseudo>Bob</pseudo><map>romu2</map><life>100</life><id_player>1</id_player></who>\0"
+        for status, expected in ((playing, {"127.0.0.2"}), (b"<who><pseudo>Bob</pseudo></who>\0", set())):
+            self.bob_out.write(status)
+            async def poll():
+                while self.lobby.playing != expected:
+                    await asyncio.sleep(0.01)
+            await asyncio.wait_for(poll(), 5)
+
+    async def test_disconnected_player_is_not_in_a_match_when_he_returns(self):
+        await self.play("joinserver")
+        self.bob_out.close()
+        while "127.0.0.2" in self.lobby.chats.values():
+            await asyncio.sleep(0.01)
+        bob, _ = await self.enter("Bob", "127.0.0.2")
+        self.lobby.command("night on")
+        await self.assert_nothing_but(bob)
+
+    async def test_kick_only_reaches_the_named_player(self):
+        self.lobby.command("/KICK bob")
+        await self.assert_nothing_but(self.bob, "<KILL />")
+        await self.assert_nothing_but(self.eve)
+
+    async def test_kick_unknown_player_lists_the_others(self):
+        answer = self.lobby.command("kick Zoe")
+        self.assertIn("Bob", answer)
+        self.assertIn("Eve", answer)
+        await self.assert_nothing_but(self.bob)
+
+    async def test_host_cannot_be_kicked(self):
+        await self.host(await self.login("Bob"))
+        self.assertIn("heberge", self.lobby.command("kick bob"))
+        await self.assert_nothing_but(self.bob)
+
+    async def test_unknown_or_incomplete_commands_show_the_help(self):
+        for line in ("dance", "kick", "say", "scroll  ", "night", "night maybe", "storm 1"):
+            self.assertIn("night on", self.lobby.command(line), line)
+        await self.assert_nothing_but(self.bob)
+
+    async def test_commands_are_read_from_the_server_window(self):
+        with unittest.mock.patch("sys.stdin", io.StringIO("say un\n\nsay deux\n")), self.assertLogs("romu") as logs:
+            await asyncio.to_thread(romu_server.read_commands, self.lobby, asyncio.get_running_loop())
+            self.assertIn("<msg>un</msg>", await self.receive(self.bob))
+            self.assertIn("<msg>deux</msg>", await self.receive(self.bob))
+        self.assertEqual(len(logs.output), 2)  # rien pour la ligne vide
 
 
 class MapsFileTest(unittest.TestCase):

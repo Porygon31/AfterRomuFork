@@ -120,7 +120,23 @@ On every player's PC:
 3. Allow the game in the Windows firewall.
 4. Start the game and log in. The first login creates the account.
 
-Good to know:
+### Moderation
+
+Type these commands in the server window:
+
+| Command | Effect |
+|---|---|
+| `kick NAME` | Throws a player out of the match (they can come back). Does not work on the host |
+| `night on` / `night off` | Players in a match turn into ratman and cannot shoot |
+| `storm on` / `storm off` | Starts or stops the storm for everyone |
+| `scroll TEXT` | Scrolling text, 150 characters at most |
+| `say TEXT` | Chat message from `SERVEUR` |
+
+`night` only reaches players who are in a match: the game would crash in the
+menu. If someone leaves during the night, type `night off` again once they are back
+in a match.
+
+### Good to know
 
 - Names: 1 to 15 letters, digits, `_`, `.` or `-`. Passwords: no accent, space,
   `,`, `=` or `&`. Game descriptions: no accent or `&`.
