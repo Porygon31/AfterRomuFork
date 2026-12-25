@@ -2,6 +2,9 @@
 
 Taille : petite. Un script, un test, une section dans le README.
 
+> Depuis, le serveur affiche aussi un site web, et les comptes se créent dessus :
+> voir `2026-12-25-website-design.md`.
+
 ## But
 
 Rejouer à AfterRomu entre amis, chacun chez soi, avec un VPN. Le site d'origine
@@ -16,8 +19,8 @@ scores et chat.
 - **Il ne gère pas le VPN.** On installe Tailscale à part.
 - **Il n'envoie ni maps ni musiques.** Le jeu reçoit les maps sous forme de
   `.exe` qu'il lance sans vérifier.
-- Pas de tournois (bouton caché dans le jeu), de comptes administrateurs,
-  d'e-mail ni de site web.
+- Pas de tournois (bouton caché dans le jeu), de comptes administrateurs ni
+  d'e-mail.
 - Aucun changement dans le code C++.
 
 À éviter à tout prix : un serveur visible depuis Internet, ou une réponse trop
@@ -68,7 +71,7 @@ commence par `method=`, donc le script retrouve la clé tout seul. Une fois déc
 
 | Méthode | Réponse |
 |---|---|
-| `get_id` | `ID_PLAYER`. Pseudo inconnu : le compte est créé. Mauvais mot de passe : `0` |
+| `get_id` | `ID_PLAYER`. Pseudo inconnu ou mauvais mot de passe : `0` |
 | `info_joueur` | `NAME`, `ERROR` (0 ou 1), `VALIDE`=1, `IS_OP`=0, `SCORE`, `SCROLL`, `PANEL`, `STATS` (10 meilleurs scores), `ROMUCHAT` (adresse du script) |
 | `get_mp3` | un seul élément : `NAME`=`vito_1`, `ID`=1 |
 | `get_map` | pour chaque map : `NAME`, `WADMD5` et `BSPMD5` vides |
@@ -146,7 +149,6 @@ Le jeu copie les réponses sans vérifier leur taille. Le script coupe donc tout
 - **Après un redémarrage du script, il faut relancer le jeu** : il ne se
   reconnecte jamais au chat de lui-même, et sans chat une partie abandonnée reste
   dans la liste.
-- Une faute de frappe dans le pseudo crée un nouveau compte.
 - Le chat fait confiance au pseudo envoyé : un ami peut se faire passer pour un
   autre.
 
@@ -155,7 +157,7 @@ Le jeu copie les réponses sans vérifier leur taille. Le script coupe donc tout
 `server/test_romu_server.py` (`unittest`) lance le script sur `127.0.0.1` avec une
 base temporaire et joue le rôle du jeu :
 
-1. création de compte, reconnexion, mauvais mot de passe refusé ;
+1. connexion, reconnexion, pseudo inconnu ou mauvais mot de passe refusé ;
 2. partie créée, visible par un autre joueur, puis retirée dans les trois cas ;
 3. un joueur ne peut pas retirer la partie d'un autre ;
 4. score conservé après redémarrage du script ;

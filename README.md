@@ -85,8 +85,8 @@ is still recommended for now:
 ## Playing online with friends
 
 The original RomuStrike site is gone. `server/romu_server.py` replaces it for a
-group of friends: accounts, game list, scores and chat. It runs on Windows and
-Linux and only needs [Python](https://www.python.org/downloads/) 3.9 or newer.
+group of friends: website, accounts, game list, scores and chat. It runs on
+Windows and Linux and only needs [Python](https://www.python.org/downloads/) 3.9 or newer.
 
 Matches go directly from one player to another, not through this script. A VPN
 such as [Tailscale](https://tailscale.com/) lets every PC reach the others
@@ -113,12 +113,27 @@ On the PC running the server:
 
 On every player's PC:
 
-1. In `data/config.ini`, replace the line below `[server_xml]` with the server
+1. Open the website, for example `http://100.64.0.5:8080`, and create an account
+   on the "Inscription" page. The game itself does not create accounts.
+2. In `data/config.ini`, replace the line below `[server_xml]` with the server
    address and its port, for example `100.64.0.5:8080`.
-2. Check that `data/mp3/vito_1.mp3` exists. Without it the game tries to
+3. Check that `data/mp3/vito_1.mp3` exists. Without it the game tries to
    download it and may crash. Any MP3 renamed that way works.
-3. Allow the game in the Windows firewall.
-4. Start the game and log in. The first login creates the account.
+4. Allow the game in the Windows firewall.
+5. Start the game and log in with the same name and password.
+
+### Website
+
+Four pages, at the address of the server: home, running games, ranking and
+sign-up. The files are in `server/site/`. They are read again on each visit, so
+save and press F5 to see a change, without restarting the server.
+
+- News: edit `accueil.html`.
+- Colors and fonts: edit `style.css`.
+- Words starting with `$`, such as `$joueurs`, are filled in by the server.
+
+A score point is a kill. Deaths are counted since the website was added, only
+when another player causes them.
 
 ### Moderation
 
@@ -138,8 +153,9 @@ in a match.
 
 ### Good to know
 
-- Names: 1 to 15 letters, digits, `_`, `.` or `-`. Passwords: no accent, space,
-  `,`, `=` or `&`. Game descriptions: no accent or `&`.
+- Names: 1 to 15 letters, digits, `_`, `.` or `-`. Passwords: 1 to 10
+  characters, the game only types capitals, digits, `.`, `_`, `-` and `@`. Game
+  descriptions: no accent or `&`.
 - After restarting the server, restart the game on every PC: the game never
   reconnects to the chat by itself.
 - Accounts and scores are in `server/romu.db`. Delete it to start over.

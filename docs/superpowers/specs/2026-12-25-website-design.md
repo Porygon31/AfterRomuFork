@@ -106,6 +106,9 @@ Le jeu impose ses limites, sinon le compte ne marcherait pas en match :
 - **Pseudo** : même règle qu'aujourd'hui, 1 à 15 lettres, chiffres ou `_ . -`. Les
   majuscules n'y comptent pas.
 
+- **Le mot de passe s'affiche en clair** pendant la saisie : le joueur doit voir
+  ce qu'il devra retaper dans le jeu, et il n'y a pas de « mot de passe oublié ».
+
 Messages : compte créé, pseudo déjà pris, pseudo refusé, mot de passe refusé. La
 page conseille de ne pas réutiliser un vrai mot de passe.
 
