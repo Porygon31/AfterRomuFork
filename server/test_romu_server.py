@@ -435,7 +435,8 @@ class SiteTest(ServerCase):
         """Pages modifiables par un test, sans toucher aux vraies."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        site = Path(shutil.copytree(romu_server.SITE, Path(folder.name) / "site"))
+        site = Path(folder.name) / "site"
+        shutil.copytree(romu_server.SITE, site, copy_function=shutil.copyfile)  # Wine n'a pas CopyFile2
         patch = unittest.mock.patch.object(romu_server, "SITE", site)
         patch.start()
         self.addCleanup(patch.stop)
@@ -572,8 +573,9 @@ class SiteTest(ServerCase):
     async def test_strange_forms_do_not_stop_the_game(self):
         for headers in ("", "content-length: abc\r\n", "content-length: 0\r\n"):
             self.assertIn("Pseudo refus\xe9", await self.post("", headers))
-        # trop gros : lu jusqu'a 2000 octets, puis refuse
-        self.assertIn("refus\xe9", await self.post("pseudo=Bob&passe=" + "A" * 5000))
+        # trop gros : lu jusqu'a 2000 octets, puis refuse sans attendre la suite
+        self.assertIn(
+            "refus\xe9", await self.post("pseudo=Bob&passe=" + "A" * 5000, "Content-Length: 999999999\r\n"))
         # annonce plus d'octets que ce qui arrive
         reader, writer = await asyncio.open_connection("127.0.0.1", self.http_port)
         writer.write(b"POST /inscription.php HTTP/1.1\r\nContent-Length: 50\r\n\r\npseudo=Bob&passe=SECRET")
