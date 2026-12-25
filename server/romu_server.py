@@ -22,6 +22,7 @@ import string
 import sys
 import threading
 import time
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -31,6 +32,7 @@ CHAT_TIMEOUT = 90  # secondes ; le jeu se manifeste toutes les 20 s
 MAX_MAPS = 100  # taille de maplist_t dans le jeu
 MAX_GAMES = 100
 MAX_MAP_NAME = 40
+MAX_FORM = 2000  # octets
 MUSIC = "vito_1"  # sans musique proposee, le jeu lit une memoire non initialisee
 MODES = {"1": "CTF", "2": "TEAM", "4": "SNIPER"}
 SITE = Path(__file__).resolve().parent / "site"
@@ -39,9 +41,11 @@ PAGES = {  # adresse -> fichier de SITE ; toute autre adresse est pour le jeu
     "/index.php": "accueil.html",
     "/serveurs.php": "serveurs.html",
     "/classement.php": "classement.html",
+    "/inscription.php": "inscription.html",
     "/style.css": "style.css",
 }
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+PASSWORD = re.compile(r"[A-Z0-9._@-]{1,10}")  # ce que le jeu sait taper (Engine::input_text_key)
 # pas de vrai XML : le jeu n'echappe ni < ni & dans ce que tape le joueur
 MESSAGE = re.compile(r"<pseudo>(.*?)</pseudo><msg>(.*)</msg>", re.DOTALL)
 HELP = "Commandes : kick PSEUDO | night on/off | storm on/off | scroll TEXTE | say TEXTE"
@@ -133,19 +137,27 @@ class Lobby:
         return None
 
     def login(self, name, password):
-        """Renvoie le numero du joueur, ou 0. Un pseudo inconnu cree le compte."""
-        if not NAME.fullmatch(name) or not password:
-            return 0
+        """Renvoie le numero du joueur, ou 0. Le compte se cree sur le site."""
+        player = self.find_player("name", name, password)
+        return player["id"] if player else 0
+
+    def sign_up(self, form):
+        """Cree le compte demande par le formulaire et renvoie le message a afficher."""
+        name = form.get("pseudo", "").strip()
+        password = form.get("passe", "").upper()  # le jeu ne tape que des majuscules
+        if not NAME.fullmatch(name):
+            return "Pseudo refusé : 1 à 15 lettres sans accent, chiffres, ou _ . -"
+        if not PASSWORD.fullmatch(password):
+            return "Mot de passe refusé : 1 à 10 lettres sans accent, chiffres, ou . _ - @"
         if self.db.execute("SELECT 1 FROM players WHERE name = ?", (name,)).fetchone():
-            player = self.find_player("name", name, password)
-            return player["id"] if player else 0
+            return f"Le pseudo {name} est déjà pris."
         salt = os.urandom(16)
         with self.db:
-            cursor = self.db.execute(
+            self.db.execute(
                 "INSERT INTO players (name, salt, hash) VALUES (?, ?, ?)", (name, salt, hash_password(password, salt))
             )
         log.info("Compte cree : %s", name)
-        return cursor.lastrowid
+        return f"Compte {name} créé. Dans le jeu, connecte-toi avec le mot de passe {password}"
 
     def save_score(self, player, score):
         if score.isascii() and score.isdigit() and int(score) < 2**31:
@@ -154,13 +166,17 @@ class Lobby:
 
     # --- site
 
-    def site(self, path):
+    def site(self, path, form):
         """Les fichiers sont relus a chaque visite : on les modifie sans relancer le serveur."""
         name = PAGES[path]
         try:
             if name.endswith(".css"):
                 return "200 OK", "text/css; charset=utf-8", read_text(SITE / name).encode()
+            message = ""
+            if form is not None and name == "inscription.html":
+                message = f'<p class="message">{html.escape(self.sign_up(form))}</p>'
             values = {
+                "message": message,
                 "joueurs": self.online(),
                 "parties": rows(map(self.game_line, self.games.values()), "Aucune partie en cours."),
                 "classement": rows(self.ranking(), "Aucun score pour l'instant."),
@@ -290,7 +306,8 @@ class Lobby:
             url = (head.split(b" ", 2) + [b""])[1].decode("ascii", "replace")
             path = url.partition("?")[0]
             if path in PAGES:
-                status, kind, body = self.site(path)
+                form = await self.read_form(head, reader) if head.startswith(b"POST ") else None
+                status, kind, body = self.site(path, form)
             else:
                 try:
                     params = decrypt(url.partition("?crypt=")[2])
@@ -309,6 +326,11 @@ class Lobby:
             pass  # client parti ou requete absurde
         finally:
             writer.close()
+
+    async def read_form(self, head, reader):
+        size = re.search(rb"\r\nContent-Length: *(\d{1,9})\r\n", head, re.IGNORECASE)
+        body = await asyncio.wait_for(reader.readexactly(min(int(size[1]), MAX_FORM) if size else 0), 10)
+        return dict(urllib.parse.parse_qsl(body.decode("ascii", "replace")))
 
     # --- chat
 

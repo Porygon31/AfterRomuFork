@@ -54,24 +54,32 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         body.decode("ascii")
         return ET.fromstring(body)
 
-    async def login(self, name="Bob", password="secret"):
+    def accounts(self):
+        return [name for name, in self.lobby.db.execute("SELECT name FROM players")]
+
+    async def get_id(self, name="Bob", password="SECRET"):
         root = await self.ask(f"method=get_id&LELOGIN={name}&LEPASS={password}&LESOFT=2")
         return int(root.findtext("ID_PLAYER"))
 
-    async def host(self, player, password="secret", game_map="romu2", desc="Salut"):
+    async def login(self, name="Bob"):
+        """S'inscrit sur le site au besoin, puis se connecte dans le jeu."""
+        self.lobby.sign_up({"pseudo": name, "passe": "SECRET"})
+        return await self.get_id(name)
+
+    async def host(self, player, password="SECRET", game_map="romu2", desc="Salut"):
         root = await self.ask(
             f"method=set_server&LENUM={player}&LEPASS={password}&LESOFT=2&LECOMMENT={game_map}&MAX_PLAYERS=8"
             f"&CFT=1&CLE_TOURNOIS=0&ROUND=0&MD5=abc&DESC={desc}&PRIVEE=0&ARMES=***"
         )
         return int(root.text)
 
-    async def games(self, player, password="secret"):
+    async def games(self, player, password="SECRET"):
         return list(await self.ask(
             f"method=get_server&LENUM={player}&LEPASS={password}&LESOFT=2&CLE_TOURNOIS=0&ROUND=0"))
 
     async def enter(self, name, ip):
         player = await self.login(name)
-        await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=0", ip)
+        await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=SECRET&LAMAC=0", ip)
         reader, writer = await asyncio.open_connection("127.0.0.1", self.chat_port, local_addr=(ip, 0))
         self.addCleanup(writer.close)
         while ip not in self.lobby.chats.values():
@@ -80,36 +88,34 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
 
     async def play(self, method, name="Bob", ip="127.0.0.2"):
         player = await self.login(name)
-        await self.ask(f"method={method}&LENUM={player}&LEPASS=secret&LESOFT=2&SERVERID=1&LESCORE=0", ip)
+        await self.ask(f"method={method}&LENUM={player}&LEPASS=SECRET&LESOFT=2&SERVERID=1&LESCORE=0", ip)
 
 
 class AccountTest(ServerCase):
-    async def test_unknown_login_creates_an_account_that_works_again(self):
+    async def test_same_account_at_each_login(self):
         first = await self.login()
         self.assertGreater(first, 0)
-        self.assertEqual(await self.login(), first)
+        self.assertEqual(await self.get_id(), first)
+
+    async def test_unknown_login_is_refused_and_creates_nothing(self):
+        self.assertEqual(await self.get_id(), 0)
+        self.assertEqual(self.accounts(), [])
 
     async def test_wrong_password_is_refused(self):
         await self.login()
-        self.assertEqual(await self.login(password="wrong"), 0)
+        for password in ("WRONG", ""):
+            self.assertEqual(await self.get_id(password=password), 0)
 
     async def test_login_ignores_case(self):
-        self.assertEqual(await self.login("Bob"), await self.login("bOB"))
-
-    async def test_invalid_names_are_refused(self):
-        for name in ("", "a" * 16, "<b>", "a b"):
-            self.assertEqual(await self.login(name), 0, name)
-
-    async def test_empty_password_is_refused(self):
-        self.assertEqual(await self.login(password=""), 0)
+        self.assertEqual(await self.login("Bob"), await self.get_id("bOB"))
 
     async def test_password_is_not_stored_in_clear(self):
-        await self.login(password="secret")
-        self.assertNotIn(b"secret", self.db.read_bytes())
+        await self.login()
+        self.assertNotIn(b"SECRET", self.db.read_bytes())
 
     async def test_player_info(self):
         player = await self.login()
-        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=00-11")
+        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=SECRET&LAMAC=00-11")
         expected = {"NAME": "Bob", "ERROR": "0", "VALIDE": "1", "IS_OP": "0", "SCORE": "0", "ROMUCHAT": "127.0.0.1"}
         self.assertEqual({tag: info.findtext(tag) for tag in expected}, expected)
 
@@ -121,25 +127,25 @@ class AccountTest(ServerCase):
 
     async def test_score_survives_a_restart(self):
         player = await self.login()
-        await self.ask(f"method=score_plus&LENUM={player}&LEPASS=secret&LESCORE=42&LAPARTIE=1&KILLER=3")
+        await self.ask(f"method=score_plus&LENUM={player}&LEPASS=SECRET&LESCORE=42&LAPARTIE=1&KILLER=3")
         await self.asyncTearDown()
         await self.start()
-        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=00-11")
+        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=SECRET&LAMAC=00-11")
         self.assertEqual(info.findtext("SCORE"), "42")
         self.assertIn("Bob 42", info.findtext("STATS"))
 
     async def test_score_needs_the_right_password(self):
         player = await self.login()
         await self.ask(f"method=score_plus&LENUM={player}&LEPASS=wrong&LESCORE=42&LAPARTIE=1&KILLER=3")
-        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=00-11")
+        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=SECRET&LAMAC=00-11")
         self.assertEqual(info.findtext("SCORE"), "0")
 
 
 class KeyTest(unittest.TestCase):
     def test_any_game_key_is_found(self):
         for key in (1, 0, 0x12345678, 0x7F7F7F7F):
-            params = romu_server.decrypt(crypt("method=get_id&LELOGIN=Bob&LEPASS=secret", key))
-            expected = {"method": "get_id", "LELOGIN": "Bob", "LEPASS": "secret", "LAVERSION": "140"}
+            params = romu_server.decrypt(crypt("method=get_id&LELOGIN=Bob&LEPASS=SECRET", key))
+            expected = {"method": "get_id", "LELOGIN": "Bob", "LEPASS": "SECRET", "LAVERSION": "140"}
             self.assertEqual(params, expected, hex(key))
 
 
@@ -156,13 +162,13 @@ class GameListTest(ServerCase):
         self.assertEqual(game.findtext("DESC"), "Salut")
         self.assertEqual(game.findtext("MD5"), "abc")
         self.assertIsNotNone(game.find("VERSION"))
-        joined = await self.ask(f"method=joinserver&LENUM={eve}&LEPASS=secret&LESOFT=2&SERVERID={game_id}")
+        joined = await self.ask(f"method=joinserver&LENUM={eve}&LEPASS=SECRET&LESOFT=2&SERVERID={game_id}")
         self.assertEqual(joined.text, str(game_id))
 
     async def test_host_closes_his_game(self):
         bob = await self.login()
         game_id = await self.host(bob)
-        await self.ask(f"method=delete_server&LENUM={bob}&LEPASS=secret&CLE_SERVEUR={game_id}")
+        await self.ask(f"method=delete_server&LENUM={bob}&LEPASS=SECRET&CLE_SERVEUR={game_id}")
         self.assertEqual(await self.games(bob), [])
 
     async def test_new_game_replaces_the_previous_one(self):
@@ -174,7 +180,7 @@ class GameListTest(ServerCase):
     async def test_nobody_else_can_close_a_game(self):
         bob, eve = await self.login("Bob"), await self.login("Eve")
         game_id = await self.host(bob)
-        await self.ask(f"method=delete_server&LENUM={eve}&LEPASS=secret&CLE_SERVEUR={game_id}")
+        await self.ask(f"method=delete_server&LENUM={eve}&LEPASS=SECRET&CLE_SERVEUR={game_id}")
         self.assertEqual(len(await self.games(bob)), 1)
 
     async def test_wrong_password_cannot_host_or_list(self):
@@ -201,21 +207,21 @@ class GameListTest(ServerCase):
 class ContentTest(ServerCase):
     async def test_map_list(self):
         bob = await self.login()
-        maps = await self.ask(f"method=get_map&LENUM={bob}&LEPASS=secret&LESOFT=2")
+        maps = await self.ask(f"method=get_map&LENUM={bob}&LEPASS=SECRET&LESOFT=2")
         self.assertEqual([m.findtext("NAME") for m in maps], ["romu2", "sniper_2"])
         self.assertEqual([m.findtext("WADMD5") for m in maps], ["", ""])
         self.assertEqual([m.findtext("BSPMD5") for m in maps], ["", ""])
 
     async def test_music_list_is_never_empty(self):
         bob = await self.login()
-        (music,) = await self.ask(f"method=get_mp3&LENUM={bob}&LEPASS=secret&LESOFT=2")
+        (music,) = await self.ask(f"method=get_mp3&LENUM={bob}&LEPASS=SECRET&LESOFT=2")
         self.assertEqual((music.findtext("NAME"), music.findtext("ID")), ("vito_1", "1"))
 
     async def test_long_texts_fit_in_the_game(self):
         for i in range(12):
             player = await self.login(f"joueur_numero_{i}"[:15])
-            await self.ask(f"method=score_plus&LENUM={player}&LEPASS=secret&LESCORE={2 * 10**9 + i}&LAPARTIE=1")
-        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=00-11")
+            await self.ask(f"method=score_plus&LENUM={player}&LEPASS=SECRET&LESCORE={2 * 10**9 + i}&LAPARTIE=1")
+        info = await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=SECRET&LAMAC=00-11")
         for tag in ("PANEL", "STATS", "SCROLL"):
             self.assertLessEqual(len(info.findtext(tag)), 400, tag)
 
@@ -232,8 +238,8 @@ class ContentTest(ServerCase):
     async def test_invalid_number_does_not_break_a_valid_player(self):
         bob = await self.login()
         for value in ("zz", "", "9" * 30):
-            await self.ask(f"method=score_plus&LENUM={bob}&LEPASS=secret&LESCORE={value}&LAPARTIE=1")
-        info = await self.ask(f"method=info_joueur&LENUM={bob}&LEPASS=secret&LAMAC=00-11")
+            await self.ask(f"method=score_plus&LENUM={bob}&LEPASS=SECRET&LESCORE={value}&LAPARTIE=1")
+        info = await self.ask(f"method=info_joueur&LENUM={bob}&LEPASS=SECRET&LAMAC=00-11")
         self.assertEqual(info.findtext("SCORE"), "0")
 
     async def test_replies_are_never_cached(self):
@@ -459,7 +465,7 @@ class SiteTest(ServerCase):
         self.assertRegex(
             page, f"<tr><td>Bob</td><td>{opened}</td><td>140</td><td>sniper_2</td><td>CTF 8j</td></tr>")
         self.assertNotIn("Aucune partie", page)
-        await self.ask(f"method=delete_server&LENUM={bob}&LEPASS=secret&CLE_SERVEUR={game}")
+        await self.ask(f"method=delete_server&LENUM={bob}&LEPASS=SECRET&CLE_SERVEUR={game}")
         page = await self.page("/serveurs.php")
         self.assertNotIn("sniper_2", page)
         self.assertIn("Aucune partie", page)
@@ -489,9 +495,10 @@ class SiteTest(ServerCase):
     async def score(self, name, kills, deaths):
         player = await self.login(name)
         for _ in range(deaths):
-            await self.ask(f"method=score_plus&LENUM={player}&LEPASS=secret&LESCORE={kills}&LAPARTIE=1&KILLED=1")
-        await self.ask(f"method=score_plus&LENUM={player}&LEPASS=secret&LESCORE={kills}&LAPARTIE=1&KILLER=1")
-        await self.ask(f"method=quitter_server&LENUM={player}&LEPASS=secret&LESCORE={kills}&LAPARTIE=1&KILLER=1&KILLED=9")
+            await self.ask(f"method=score_plus&LENUM={player}&LEPASS=SECRET&LESCORE={kills}&LAPARTIE=1&KILLED=1")
+        await self.ask(f"method=score_plus&LENUM={player}&LEPASS=SECRET&LESCORE={kills}&LAPARTIE=1&KILLER=1")
+        await self.ask(
+            f"method=quitter_server&LENUM={player}&LEPASS=SECRET&LESCORE={kills}&LAPARTIE=1&KILLER=1&KILLED=9")
 
     async def ranking(self):
         return re.findall(r"<tr><td>(.*)</td></tr>", (await self.page("/classement.php")).replace("</td><td>", " "))
@@ -527,6 +534,62 @@ class SiteTest(ServerCase):
         self.assertEqual(await self.ranking(), ["1 Bob 42 0 -"])
         await self.score("Bob", 42, 2)
         self.assertEqual(await self.ranking(), ["1 Bob 42 2 21.00"])
+
+    async def post(self, body, headers=None):
+        """Envoie le formulaire comme un navigateur et renvoie le message affiche."""
+        headers = f"content-length: {len(body)}\r\n" if headers is None else headers
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.http_port)
+        self.addCleanup(writer.close)
+        writer.write(f"POST /inscription.php HTTP/1.1\r\n{headers}\r\n{body}".encode("ascii"))
+        answer = (await asyncio.wait_for(reader.read(), 5)).decode("utf-8")
+        return re.search(r'<p class="message">(.*)</p>', answer)[1]
+
+    async def test_sign_up_then_log_in_the_game(self):
+        self.assertIn("Compte Bob cr\xe9\xe9", await self.post("pseudo=Bob&passe=monpass.1"))
+        self.assertGreater(await self.get_id("BOB", "MONPASS.1"), 0)
+
+    async def test_empty_form_shows_no_message(self):
+        page = await self.page("/inscription.php")
+        self.assertIn('<form method="post"', page)
+        self.assertNotIn('class="message"', page)
+
+    async def test_taken_name_keeps_its_password(self):
+        await self.login("Bob")
+        self.assertIn("d\xe9j\xe0 pris", await self.post("pseudo=bOB&passe=AUTRE"))
+        self.assertGreater(await self.get_id("Bob", "SECRET"), 0)
+        self.assertEqual(self.accounts(), ["Bob"])
+
+    async def test_refused_names(self):
+        for name in ("", "a" * 16, "%3Cb%3E", "a+b", "%C3%A9t%C3%A9"):
+            self.assertIn("Pseudo refus\xe9", await self.post(f"pseudo={name}&passe=SECRET"), name)
+        self.assertEqual(self.accounts(), [])
+
+    async def test_refused_passwords(self):
+        for password in ("", "A" * 11, "MON+PASS", "%C3%A9t%C3%A9", "A%26B", "A%3DB", "A%2CB"):
+            self.assertIn("Mot de passe refus\xe9", await self.post(f"pseudo=Bob&passe={password}"), password)
+        self.assertEqual(self.accounts(), [])
+
+    async def test_strange_forms_do_not_stop_the_game(self):
+        for headers in ("", "content-length: abc\r\n", "content-length: 0\r\n"):
+            self.assertIn("Pseudo refus\xe9", await self.post("", headers))
+        # trop gros : lu jusqu'a 2000 octets, puis refuse
+        self.assertIn("refus\xe9", await self.post("pseudo=Bob&passe=" + "A" * 5000))
+        # annonce plus d'octets que ce qui arrive
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.http_port)
+        writer.write(b"POST /inscription.php HTTP/1.1\r\nContent-Length: 50\r\n\r\npseudo=Bob&passe=SECRET")
+        writer.write_eof()
+        self.assertEqual(await asyncio.wait_for(reader.read(), 5), b"")
+        writer.close()
+        self.assertEqual(self.accounts(), [])
+        self.assertGreater(await self.login(), 0)
+
+    async def test_every_link_of_the_menu_works(self):
+        links = set(re.findall(r'href="(/[^"]*)"', await self.page("/")))
+        self.assertGreaterEqual(len(links), 5)
+        for link in links:
+            head, _ = await self.raw(link)
+            self.assertIn("200 OK", head, link)
+            self.assertNotIn("text/xml", head, link)
 
 
 class MapsFileTest(unittest.TestCase):

@@ -1,0 +1,21 @@
+<h1>Inscription</h1>
+
+$message
+
+<form method="post" action="/inscription.php">
+<p>
+<label for="pseudo">Pseudo</label>
+<input id="pseudo" name="pseudo" maxlength="15" autocomplete="off" required>
+15 caractères maximum
+</p>
+<p>
+<label for="passe">Mot de passe</label>
+<input id="passe" name="passe" maxlength="10" autocomplete="off" required>
+10 caractères maximum, toujours en majuscules
+</p>
+<p><button>S'inscrire</button></p>
+</form>
+
+<p>Lettres sans accent, chiffres, et <code>. _ -</code>. Le mot de passe accepte aussi <code>@</code>.</p>
+<p>Le mot de passe reste visible pour que tu puisses le vérifier : il n'y a pas de « mot de passe
+oublié ». Ne reprends pas celui d'un autre site.</p>

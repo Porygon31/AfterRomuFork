@@ -27,3 +27,11 @@ th { background: #343b25; color: #f0a030; }
 tr:nth-child(odd) td { background: #1b1f14; }
 
 #pied { padding: 8px; border-top: 1px solid #4b5237; background: #181b12; font-size: 10px; text-align: center; }
+
+label { display: inline-block; width: 100px; font-weight: bold; }
+input { width: 150px; padding: 3px; border: 1px solid #4b5237; background: #12140e; color: #fff; font: 12px "Courier New", monospace; }
+#passe { text-transform: uppercase; }
+button { padding: 4px 14px; border: 1px solid #f0a030; background: #343b25; color: #f0a030; font: bold 12px Verdana, sans-serif; cursor: pointer; }
+button:hover { background: #f0a030; color: #12140e; }
+code { color: #fff; }
+.message { padding: 6px 8px; border: 1px solid #f0a030; background: #181b12; color: #fff; }
