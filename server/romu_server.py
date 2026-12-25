@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serveur d'accueil pour AfterRomu : comptes, liste des parties, scores et chat.
+"""Serveur d'accueil pour AfterRomu : site web, comptes, liste des parties, scores et chat.
 
 Il remplace le site romu.soft.free.fr, qui n'existe plus. Les matchs passent
 directement entre les joueurs, pas par ce script. Voir le README.
@@ -10,6 +10,7 @@ import asyncio
 import codecs
 import functools
 import hashlib
+import html
 import ipaddress
 import itertools
 import logging
@@ -17,8 +18,10 @@ import os
 import re
 import secrets
 import sqlite3
+import string
 import sys
 import threading
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -30,6 +33,13 @@ MAX_GAMES = 100
 MAX_MAP_NAME = 40
 MUSIC = "vito_1"  # sans musique proposee, le jeu lit une memoire non initialisee
 MODES = {"1": "CTF", "2": "TEAM", "4": "SNIPER"}
+SITE = Path(__file__).resolve().parent / "site"
+PAGES = {  # adresse -> fichier de SITE ; toute autre adresse est pour le jeu
+    "/": "accueil.html",
+    "/index.php": "accueil.html",
+    "/serveurs.php": "serveurs.html",
+    "/style.css": "style.css",
+}
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
 # pas de vrai XML : le jeu n'echappe ni < ni & dans ce que tape le joueur
 MESSAGE = re.compile(r"<pseudo>(.*?)</pseudo><msg>(.*)</msg>", re.DOTALL)
@@ -46,11 +56,19 @@ def decrypt(crypt):
     return dict(part.partition("=")[::2] for part in text.split("&"))
 
 
-def read_maps(path):
+def read_text(path):
+    """PowerShell ecrit en UTF-16, le Bloc-notes en UTF-8 avec ou sans BOM, ou en ANSI."""
     data = path.read_bytes()
-    # PowerShell ecrit en UTF-16, le Bloc-notes parfois en UTF-8 avec BOM
-    utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
-    lines = data.decode("utf-16" if utf16 else "utf-8-sig", "replace").splitlines()
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", "replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", "replace")
+
+
+def read_maps(path):
+    lines = read_text(path).splitlines()
     names = [re.sub(r"\.wad$", "", line.strip(), flags=re.IGNORECASE) for line in lines]
     return [name for name in names if 0 < len(name) <= MAX_MAP_NAME][:MAX_MAPS]
 
@@ -62,6 +80,17 @@ def clean(text, limit):
 
 def add(parent, tag, text, limit=100):
     ET.SubElement(parent, tag).text = clean(str(text), limit)
+
+
+def fill(name, values):
+    """Remplace les $reperes d'un fichier du site. Un $ inconnu reste tel quel."""
+    return string.Template(read_text(SITE / name)).safe_substitute(values)
+
+
+def rows(lines, empty):
+    """Lignes d'un tableau HTML, ou le texte `empty` s'il n'y en a pas."""
+    cells = ["".join(f"<td>{html.escape(str(cell))}</td>" for cell in line) for line in lines]
+    return "\n".join(f"<tr>{line}</tr>" for line in cells or [f'<td colspan="9">{empty}</td>'])
 
 
 @functools.lru_cache(maxsize=256)  # le jeu renvoie le mot de passe a chaque requete
@@ -120,6 +149,35 @@ class Lobby:
                 self.db.execute("UPDATE players SET score = ? WHERE id = ?", (int(score), player["id"]))
 
     # --- site
+
+    def site(self, path):
+        """Les fichiers sont relus a chaque visite : on les modifie sans relancer le serveur."""
+        name = PAGES[path]
+        try:
+            if name.endswith(".css"):
+                return "200 OK", "text/css; charset=utf-8", read_text(SITE / name).encode()
+            values = {
+                "joueurs": self.online(),
+                "parties": rows(
+                    [
+                        (game["texts"]["NOM"], game["opened"], game["texts"]["VERSION"], game["texts"]["MAP"], game["infos"])
+                        for game in self.games.values()
+                    ],
+                    "Aucune partie en cours.",
+                ),
+            }
+            page = fill("page.html", {"contenu": fill(name, values)})
+            return "200 OK", "text/html; charset=utf-8", page.encode()
+        except OSError as error:
+            log.error("Page du site illisible : %s", error)
+            return "500 Internal Server Error", "text/html; charset=utf-8", b"Page indisponible"
+
+    def online(self):
+        players = {self.names[ip]: ip in self.playing for ip in self.chats.values() if ip in self.names}
+        texts = [f"{name} ({'en match' if playing else 'au menu'})" for name, playing in sorted(players.items())]
+        return html.escape(", ".join(texts)) or "personne"
+
+    # --- requetes du jeu
 
     def reply(self, params, ip):
         root = ET.Element("root")
@@ -186,14 +244,17 @@ class Lobby:
         self.close_game(player["id"])
         game_map = clean(params.get("LECOMMENT", ""), MAX_MAP_NAME)
         locked = "mdp" if params.get("PRIVEE") == "1" else ""
-        details = (game_map, MODES.get(params.get("CFT"), ""), params.get("MAX_PLAYERS", "")[:3] + "j", locked)
+        details = (MODES.get(params.get("CFT"), ""), params.get("MAX_PLAYERS", "")[:3] + "j", locked)
+        infos = " ".join(filter(None, details))
         game = {
             "id": next(self.game_ids),
             "ip": ip,
+            "opened": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "infos": infos,
             "texts": {
                 "NOM": player["name"],
                 "VERSION": "140",
-                "COMMENT": clean(" ".join(filter(None, details)), 60),
+                "COMMENT": clean(f"{game_map} {infos}", 60),
                 "MD5": params.get("MD5", ""),
                 "DESC": params.get("DESC", ""),
                 "MAP": game_map,
@@ -211,16 +272,23 @@ class Lobby:
     async def http(self, reader, writer):
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
-            try:
-                params = decrypt(head.split(b" ", 2)[1].decode("ascii").partition("?crypt=")[2])
-            except (IndexError, ValueError):
-                params = {}
-            # ASCII : les accents deviennent &#233;, lisibles quel que soit l'encodage suppose par Windows
-            body = ET.tostring(self.reply(params, writer.get_extra_info("peername")[0]))
-            writer.write(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nCache-Control: no-store\r\nConnection: close\r\n"
-                b"Content-Length: %d\r\n\r\n%s" % (len(body), body)
+            url = (head.split(b" ", 2) + [b""])[1].decode("ascii", "replace")
+            path = url.partition("?")[0]
+            if path in PAGES:
+                status, kind, body = self.site(path)
+            else:
+                try:
+                    params = decrypt(url.partition("?crypt=")[2])
+                except ValueError:
+                    params = {}
+                # ASCII : les accents deviennent &#233;, lisibles quel que soit l'encodage suppose par Windows
+                body = ET.tostring(self.reply(params, writer.get_extra_info("peername")[0]))
+                status, kind = "200 OK", "text/xml"
+            headers = (
+                f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nConnection: close\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n"
             )
+            writer.write(headers.encode("ascii") + body)
             await writer.drain()
         except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
             pass  # client parti ou requete absurde

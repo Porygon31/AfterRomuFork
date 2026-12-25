@@ -66,6 +66,19 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         return list(await self.ask(
             f"method=get_server&LENUM={player}&LEPASS={password}&LESOFT=2&CLE_TOURNOIS=0&ROUND=0"))
 
+    async def enter(self, name, ip):
+        player = await self.login(name)
+        await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=0", ip)
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.chat_port, local_addr=(ip, 0))
+        self.addCleanup(writer.close)
+        while ip not in self.lobby.chats.values():
+            await asyncio.sleep(0.01)
+        return reader, writer
+
+    async def play(self, method, name="Bob", ip="127.0.0.2"):
+        player = await self.login(name)
+        await self.ask(f"method={method}&LENUM={player}&LEPASS=secret&LESOFT=2&SERVERID=1&LESCORE=0", ip)
+
 
 class AccountTest(ServerCase):
     async def test_unknown_login_creates_an_account_that_works_again(self):
@@ -205,7 +218,7 @@ class ContentTest(ServerCase):
 
     async def test_invalid_requests_get_an_empty_document(self):
         page = "/script/romustrike/xml_layer.php"
-        for path in ("/", page, page + "?crypt=", page + "?crypt=1ZZ", page + "?crypt=123",
+        for path in ("/nimporte", "/romustrike/map/romu2.exe", "/site/page.html", "/../romu_server.py", page, page + "?crypt=", page + "?crypt=1ZZ", page + "?crypt=123",
                      page + "?crypt=" + crypt("method=get_tournois&LENUM=1&LEPASS=x"),
                      page + "?crypt=" + crypt("method=score_plus&LENUM=abc&LEPASS=x&LESCORE=zz")):
             _, body = await self.raw(path)
@@ -220,9 +233,10 @@ class ContentTest(ServerCase):
         self.assertEqual(info.findtext("SCORE"), "0")
 
     async def test_replies_are_never_cached(self):
-        head, _ = await self.raw("/")
-        self.assertIn("200 OK", head)
-        self.assertIn("Cache-Control: no-store", head)
+        for path in ("/", "/style.css", "/script/romustrike/xml_layer.php"):
+            head, _ = await self.raw(path)
+            self.assertIn("200 OK", head)
+            self.assertIn("Cache-Control: no-store", head)
 
 
 class ChatTest(ServerCase):
@@ -316,19 +330,6 @@ class ModerationTest(ServerCase):
         self.bob, self.bob_out = await self.enter("Bob", "127.0.0.2")
         self.eve, self.eve_out = await self.enter("Eve", "127.0.0.3")
 
-    async def enter(self, name, ip):
-        player = await self.login(name)
-        await self.ask(f"method=info_joueur&LENUM={player}&LEPASS=secret&LAMAC=0", ip)
-        reader, writer = await asyncio.open_connection("127.0.0.1", self.chat_port, local_addr=(ip, 0))
-        self.addCleanup(writer.close)
-        while ip not in self.lobby.chats.values():
-            await asyncio.sleep(0.01)
-        return reader, writer
-
-    async def play(self, method, name="Bob", ip="127.0.0.2"):
-        player = await self.login(name)
-        await self.ask(f"method={method}&LENUM={player}&LEPASS=secret&LESOFT=2&SERVERID=1&LESCORE=0", ip)
-
     async def receive(self, reader):
         return (await asyncio.wait_for(reader.readuntil(b"\0"), 5))[:-1].decode("ascii")
 
@@ -411,6 +412,75 @@ class ModerationTest(ServerCase):
             self.assertIn("<msg>un</msg>", await self.receive(self.bob))
             self.assertIn("<msg>deux</msg>", await self.receive(self.bob))
         self.assertEqual(len(logs.output), 2)  # rien pour la ligne vide
+
+
+class SiteTest(ServerCase):
+    async def page(self, path):
+        head, body = await self.raw(path)
+        self.assertIn("200 OK", head)
+        self.assertIn("Content-Type: text/html; charset=utf-8", head)
+        return body.decode("utf-8")
+
+    def copy_site(self):
+        """Pages modifiables par un test, sans toucher aux vraies."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        site = Path(shutil.copytree(romu_server.SITE, Path(folder.name) / "site"))
+        patch = unittest.mock.patch.object(romu_server, "SITE", site)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return site
+
+    async def test_home_page_addresses(self):
+        for path in ("/", "/index.php", "/index.php?lang=FR&selmenu=1"):
+            self.assertIn("En ligne : personne", await self.page(path), path)
+
+    async def test_style_sheet(self):
+        head, body = await self.raw("/style.css")
+        self.assertIn("Content-Type: text/css; charset=utf-8", head)
+        self.assertIn(b"body", body)
+
+    async def test_home_page_lists_each_connected_player_once(self):
+        await self.enter("Eve", "127.0.0.3")
+        await self.enter("Bob", "127.0.0.2")
+        await self.enter("Bob", "127.0.0.2")
+        await self.play("joinserver")
+        self.assertIn("En ligne : Bob (en match), Eve (au menu)", await self.page("/"))
+
+    async def test_running_games(self):
+        bob = await self.login()
+        game = await self.host(bob, game_map="sniper_2")
+        page = await self.page("/serveurs.php")
+        self.assertRegex(
+            page,
+            r"<tr><td>Bob</td><td>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d</td><td>140</td><td>sniper_2</td><td>CTF 8j</td></tr>")
+        self.assertNotIn("Aucune partie", page)
+        await self.ask(f"method=delete_server&LENUM={bob}&LEPASS=secret&CLE_SERVEUR={game}")
+        page = await self.page("/serveurs.php")
+        self.assertNotIn("sniper_2", page)
+        self.assertIn("Aucune partie", page)
+
+    async def test_player_text_stays_text(self):
+        bob = await self.login()
+        for game_map, shown in (("<script>", "&lt;script&gt;"), ("$contenu", "$contenu")):
+            await self.host(bob, game_map=game_map)
+            page = await self.page("/serveurs.php")
+            self.assertIn(f"<td>{shown}</td>", page)
+            self.assertNotIn("<script>", page)
+
+    async def test_edited_page_shows_without_a_restart_whatever_the_editor(self):
+        site = self.copy_site()
+        for encoding in ("utf-8", "utf-8-sig", "cp1252", "utf-16"):
+            (site / "accueil.html").write_bytes(f"<p>\xc9t\xe9 {encoding} \xe0 10$ : $joueurs</p>".encode(encoding))
+            self.assertIn(f"<p>\xc9t\xe9 {encoding} \xe0 10$ : personne</p>", await self.page("/"))
+
+    async def test_missing_page_does_not_stop_the_game(self):
+        (self.copy_site() / "serveurs.html").unlink()
+        with self.assertLogs("romu", "ERROR") as logs:
+            head, _ = await self.raw("/serveurs.php")
+        self.assertIn("500", head.splitlines()[0])
+        self.assertIn("serveurs.html", logs.output[0])
+        self.assertGreater(await self.login(), 0)
 
 
 class MapsFileTest(unittest.TestCase):

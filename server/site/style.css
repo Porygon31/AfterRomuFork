@@ -1,0 +1,29 @@
+body { margin: 0; background: #12140e; color: #d3d6c6; font: 12px/1.5 Verdana, Geneva, sans-serif; }
+a { color: #f0a030; }
+a:hover { color: #fff; }
+
+#site { max-width: 760px; margin: 15px auto; border: 1px solid #4b5237; background: #22261a; }
+
+#bandeau { padding: 25px 15px; background: #343b25; border-bottom: 3px solid #f0a030; }
+#bandeau a { color: #fff; font: bold 32px Impact, "Arial Black", sans-serif; letter-spacing: 3px; text-decoration: none; }
+#bandeau b { color: #f0a030; }
+
+#menu { margin: 0; padding: 0 5px; overflow: hidden; background: #181b12; border-bottom: 1px solid #4b5237; list-style: none; }
+#menu li { float: left; }
+#menu a { display: block; padding: 7px 10px; font-weight: bold; text-decoration: none; }
+#menu a:hover { background: #f0a030; color: #12140e; }
+
+#contenu { padding: 10px 15px 20px; overflow-x: auto; }
+h1 { margin: 5px 0 12px; border-bottom: 1px dashed #4b5237; color: #fff; font-size: 16px; }
+
+.enligne { padding: 6px 8px; border: 1px solid #4b5237; background: #181b12; }
+.news { margin-top: 15px; border: 1px solid #4b5237; }
+.news h2 { margin: 0; padding: 5px 8px; background: #343b25; color: #f0a030; font-size: 12px; }
+.news p { margin: 8px; }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 4px 8px; border: 1px solid #4b5237; text-align: left; }
+th { background: #343b25; color: #f0a030; }
+tr:nth-child(odd) td { background: #1b1f14; }
+
+#pied { padding: 8px; border-top: 1px solid #4b5237; background: #181b12; font-size: 10px; text-align: center; }
