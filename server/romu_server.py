@@ -38,6 +38,7 @@ PAGES = {  # adresse -> fichier de SITE ; toute autre adresse est pour le jeu
     "/": "accueil.html",
     "/index.php": "accueil.html",
     "/serveurs.php": "serveurs.html",
+    "/classement.php": "classement.html",
     "/style.css": "style.css",
 }
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
@@ -113,6 +114,9 @@ class Lobby:
             "CREATE TABLE IF NOT EXISTS players (id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE,"
             " salt BLOB, hash BLOB, score INTEGER DEFAULT 0)"
         )
+        # colonne arrivee avec le site : les bases plus anciennes ne l'ont pas
+        if "deaths" not in [column["name"] for column in self.db.execute("PRAGMA table_info(players)")]:
+            self.db.execute("ALTER TABLE players ADD COLUMN deaths INTEGER DEFAULT 0")
 
     async def serve(self, http_port=HTTP_PORT, chat_port=CHAT_PORT):
         return (
@@ -158,13 +162,8 @@ class Lobby:
                 return "200 OK", "text/css; charset=utf-8", read_text(SITE / name).encode()
             values = {
                 "joueurs": self.online(),
-                "parties": rows(
-                    [
-                        (game["texts"]["NOM"], game["opened"], game["texts"]["VERSION"], game["texts"]["MAP"], game["infos"])
-                        for game in self.games.values()
-                    ],
-                    "Aucune partie en cours.",
-                ),
+                "parties": rows(map(self.game_line, self.games.values()), "Aucune partie en cours."),
+                "classement": rows(self.ranking(), "Aucun score pour l'instant."),
             }
             page = fill("page.html", {"contenu": fill(name, values)})
             return "200 OK", "text/html; charset=utf-8", page.encode()
@@ -176,6 +175,19 @@ class Lobby:
         players = {self.names[ip]: ip in self.playing for ip in self.chats.values() if ip in self.names}
         texts = [f"{name} ({'en match' if playing else 'au menu'})" for name, playing in sorted(players.items())]
         return html.escape(", ".join(texts)) or "personne"
+
+    def game_line(self, game):
+        texts = game["texts"]
+        return texts["NOM"], game["opened"], texts["VERSION"], texts["MAP"], game["infos"]
+
+    def ranking(self):
+        """Le jeu ajoute 1 au score a chaque kill : les deux sont le meme nombre."""
+        best = self.db.execute(
+            "SELECT name, score, deaths FROM players WHERE score > 0 OR deaths > 0"
+            " ORDER BY score DESC, deaths, name LIMIT 100"
+        )
+        for rank, (name, kills, deaths) in enumerate(best, 1):
+            yield rank, name, kills, deaths, f"{kills / deaths:.2f}" if deaths else "-"
 
     # --- requetes du jeu
 
@@ -224,6 +236,9 @@ class Lobby:
             self.save_score(player, params.get("LESCORE", ""))
             if method == "quitter_server":
                 self.playing.discard(ip)
+            elif "KILLED" in params:  # envoye une fois par mort causee par un autre joueur
+                with self.db:
+                    self.db.execute("UPDATE players SET deaths = deaths + 1 WHERE id = ?", (player["id"],))
         return root
 
     def player_info(self, root, player):

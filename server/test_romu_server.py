@@ -1,8 +1,11 @@
 """Joue le role du jeu face au serveur. Lancer : python -m unittest discover -s server"""
 
 import asyncio
+import contextlib
 import io
+import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -218,7 +221,8 @@ class ContentTest(ServerCase):
 
     async def test_invalid_requests_get_an_empty_document(self):
         page = "/script/romustrike/xml_layer.php"
-        for path in ("/nimporte", "/romustrike/map/romu2.exe", "/site/page.html", "/../romu_server.py", page, page + "?crypt=", page + "?crypt=1ZZ", page + "?crypt=123",
+        for path in ("/nimporte", "/romustrike/map/romu2.exe", "/site/page.html", "/../romu_server.py",
+                     page, page + "?crypt=", page + "?crypt=1ZZ", page + "?crypt=123",
                      page + "?crypt=" + crypt("method=get_tournois&LENUM=1&LEPASS=x"),
                      page + "?crypt=" + crypt("method=score_plus&LENUM=abc&LEPASS=x&LESCORE=zz")):
             _, body = await self.raw(path)
@@ -451,9 +455,9 @@ class SiteTest(ServerCase):
         bob = await self.login()
         game = await self.host(bob, game_map="sniper_2")
         page = await self.page("/serveurs.php")
+        opened = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d"
         self.assertRegex(
-            page,
-            r"<tr><td>Bob</td><td>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d</td><td>140</td><td>sniper_2</td><td>CTF 8j</td></tr>")
+            page, f"<tr><td>Bob</td><td>{opened}</td><td>140</td><td>sniper_2</td><td>CTF 8j</td></tr>")
         self.assertNotIn("Aucune partie", page)
         await self.ask(f"method=delete_server&LENUM={bob}&LEPASS=secret&CLE_SERVEUR={game}")
         page = await self.page("/serveurs.php")
@@ -481,6 +485,48 @@ class SiteTest(ServerCase):
         self.assertIn("500", head.splitlines()[0])
         self.assertIn("serveurs.html", logs.output[0])
         self.assertGreater(await self.login(), 0)
+
+    async def score(self, name, kills, deaths):
+        player = await self.login(name)
+        for _ in range(deaths):
+            await self.ask(f"method=score_plus&LENUM={player}&LEPASS=secret&LESCORE={kills}&LAPARTIE=1&KILLED=1")
+        await self.ask(f"method=score_plus&LENUM={player}&LEPASS=secret&LESCORE={kills}&LAPARTIE=1&KILLER=1")
+        await self.ask(f"method=quitter_server&LENUM={player}&LEPASS=secret&LESCORE={kills}&LAPARTIE=1&KILLER=1&KILLED=9")
+
+    async def ranking(self):
+        return re.findall(r"<tr><td>(.*)</td></tr>", (await self.page("/classement.php")).replace("</td><td>", " "))
+
+    async def test_ranking(self):
+        await self.login("Rien")
+        for name, kills, deaths in (("Zoe", 5, 2), ("Bob", 5, 0), ("Ada", 5, 2), ("VIPER", 120, 9), ("Cible", 0, 1)):
+            await self.score(name, kills, deaths)
+        self.assertEqual(
+            await self.ranking(),
+            ["1 VIPER 120 9 13.33", "2 Bob 5 0 -", "3 Ada 5 2 2.50", "4 Zoe 5 2 2.50", "5 Cible 0 1 0.00"])
+
+    async def test_ranking_without_any_score(self):
+        self.assertIn("Aucun score", await self.page("/classement.php"))
+
+    async def test_wrong_password_adds_no_death(self):
+        player = await self.login()
+        await self.ask(f"method=score_plus&LENUM={player}&LEPASS=wrong&LESCORE=0&LAPARTIE=1&KILLED=1")
+        self.assertEqual(await self.ranking(), [])
+
+    async def test_database_from_before_the_website_is_kept(self):
+        await self.score("Bob", 42, 1)
+        await self.asyncTearDown()
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
+            db.executescript("""
+                ALTER TABLE players RENAME TO recent;
+                CREATE TABLE players (id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE,
+                    salt BLOB, hash BLOB, score INTEGER DEFAULT 0);
+                INSERT INTO players SELECT id, name, salt, hash, score FROM recent;
+                DROP TABLE recent;
+            """)
+        await self.start()
+        self.assertEqual(await self.ranking(), ["1 Bob 42 0 -"])
+        await self.score("Bob", 42, 2)
+        self.assertEqual(await self.ranking(), ["1 Bob 42 2 21.00"])
 
 
 class MapsFileTest(unittest.TestCase):
